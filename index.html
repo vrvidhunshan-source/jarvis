@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ta">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JARVIS</title>
+<style>
+:root{--bg:#071a24;--panel:#0f2b39;--ink:#e6f6f8;--accent:#5fd4e0}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans Tamil",system-ui,sans-serif}
+main,form#login{max-width:600px;margin:auto;padding:12px}
+main{height:100%;display:flex;flex-direction:column;gap:8px}
+h1{margin:0;color:var(--accent);font-size:1.4rem}
+#log{flex:1;overflow-y:auto}
+#log p{background:var(--panel);padding:8px 12px;border-radius:12px;white-space:pre-wrap}
+#log p.me{margin-left:40px;border-right:3px solid var(--accent)}
+input,button{font:inherit;padding:10px;border-radius:8px;border:1px solid var(--accent);background:var(--panel);color:var(--ink)}
+button{background:var(--accent);color:var(--bg)}
+#login{display:grid;gap:10px}
+#bar{display:flex;gap:6px}
+#text{flex:1;min-width:0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<form id="login" hidden>
+  <h1>JARVIS</h1>
+  <input id="email" type="email" placeholder="Email" required>
+  <input id="pass" type="password" placeholder="Password" required>
+  <button>Login</button>
+  <div id="err"></div>
+</form>
+<main id="app" hidden>
+  <h1>JARVIS</h1>
+  <div id="log"></div>
+  <form id="bar">
+    <button type="button" id="mic" aria-label="பேசு">🎤</button>
+    <input id="text" placeholder="இங்க எழுதுங்க" autocomplete="off">
+    <button>அனுப்பு</button>
+  </form>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const URL_ = "https://psvqaymfrvwtqvzlxwiy.supabase.co";
+const KEY = "sb_publishable_UUVx5WjVctbwswsIGG7E5Q_RUNbBdTQ"; // sb_publishable_... மட்டும்
+const db = supabase.createClient(URL_, KEY);
+const $ = id => document.getElementById(id);
+
+function add(text, me){
+  const p = document.createElement("p");
+  p.textContent = text;
+  if (me) p.className = "me";
+  $("log").append(p);
+  $("log").scrollTop = $("log").scrollHeight;
+  return p;
+}
+
+async function start(){
+  const { data:{ session } } = await db.auth.getSession();
+  $("login").hidden = !!session;
+  $("app").hidden = !session;
+  if (!session) return;
+  const { data } = await db.from("messages").select("role,content").order("id",{ascending:false}).limit(20);
+  $("log").textContent = "";
+  (data || []).reverse().forEach(m => add(m.content, m.role === "user"));
+}
+
+$("login").onsubmit = async e => {
+  e.preventDefault();
+  const { error } = await db.auth.signInWithPassword({ email:$("email").value, password:$("pass").value });
+  if (error) $("err").textContent = "Login ஆகல: " + error.message;
+  else start();
+};
+
+async function send(message){
+  add(message, true);
+  const fact = message.match(/^(நினைவில் வை|remember)\s*:\s*(.+)/i);
+  if (fact) {
+    const { error } = await db.from("memories").insert({ fact: fact[2] });
+    add(error ? "சேமிக்க முடியல: " + error.message : "நினைவில் வச்சுட்டேன்.");
+    return;
+  }
+  const wait = add("...");
+  const { data, error } = await db.functions.invoke("chat", { body:{ message } });
+  if (error) {
+    const info = await error.context?.json?.().catch(() => null);
+    wait.textContent = "Error: " + (info?.error || error.message);
+    return;
+  }
+  wait.textContent = data.text;
+  speechSynthesis.cancel();
+  const say = new SpeechSynthesisUtterance(data.text);
+  say.lang = "ta-IN";
+  speechSynthesis.speak(say);
+}
+
+$("bar").onsubmit = e => {
+  e.preventDefault();
+  const t = $("text").value.trim();
+  if (!t) return;
+  $("text").value = "";
+  send(t);
+};
+
+const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!Rec) $("mic").hidden = true;
+$("mic").onclick = () => {
+  const r = new Rec();
+  r.lang = "ta-IN";
+  r.onresult = e => send(e.results[0][0].transcript);
+  r.onerror = e => add("Mic error: " + e.error);
+  r.start();
+};
+
+start();
+</script>
+</body>
+</html>
